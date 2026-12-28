@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#111827">
+<title>CrossTap Keychain Manager</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: #111827;
+  color: white;
+  font-family: Arial, sans-serif;
+}
+
+main {
+  max-width: 520px;
+  margin: auto;
+  padding: 24px;
+}
+
+header {
+  text-align: center;
+  padding: 25px 0;
+}
+
+.logo {
+  font-size: 48px;
+  color: #d4af37;
+}
+
+h1 { margin: 8px 0; }
+
+.subtitle { color: #9ca3af; }
+
+.panel {
+  background: #1f2937;
+  padding: 22px;
+  border-radius: 16px;
+  margin-bottom: 18px;
+}
+
+input, button {
+  width: 100%;
+  padding: 15px;
+  margin-top: 12px;
+  border-radius: 9px;
+  font-size: 16px;
+}
+
+input {
+  background: #111827;
+  color: white;
+  border: 1px solid #4b5563;
+}
+
+button {
+  background: #d4af37;
+  color: #111827;
+  font-weight: bold;
+  border: none;
+  cursor: pointer;
+}
+
+button:disabled { opacity: 0.5; }
+
+.secondary {
+  background: #374151;
+  color: white;
+}
+
+.counter {
+  font-size: 48px;
+  font-weight: bold;
+  color: #d4af37;
+  text-align: center;
+}
+
+.center { text-align: center; }
+
+.history-item {
+  border-bottom: 1px solid #374151;
+  padding: 15px 0;
+  overflow-wrap: anywhere;
+}
+
+small { color: #9ca3af; }
+
+#status {
+  overflow-wrap: anywhere;
+  text-align: center;
+  color: #fbbf24;
+}
+
+[hidden] { display: none !important; }
+</style>
+</head>
+
+<body>
+<main>
+
+<header>
+  <div class="logo">✝</div>
+  <h1>CrossTap Faith</h1>
+  <div class="subtitle">Keychain Manager</div>
+</header>
+
+<section id="loginPanel" class="panel">
+  <h2>Administrator Login</h2>
+
+  <form id="loginForm">
+    <input id="email" type="email"
+      placeholder="Email address"
+      autocomplete="username" required>
+
+    <input id="password" type="password"
+      placeholder="Password"
+      autocomplete="current-password" required>
+
+    <button id="loginButton" type="submit">
+      Sign In
+    </button>
+  </form>
+</section>
+
+<div id="dashboard" hidden>
+
+  <section class="panel center">
+    <div class="subtitle">Total Registered Keychains</div>
+    <div id="counter" class="counter">—</div>
+  </section>
+
+  <section class="panel">
+    <h2>Create Keychain</h2>
+
+    <button id="generate">
+      + Generate New Keychain
+    </button>
+
+    <div id="result" hidden>
+      <input id="newLink" readonly>
+
+      <button id="copy">
+        Copy NFC Link
+      </button>
+
+      <p class="subtitle">
+        Paste this link into NFC Tools to program
+        your keychain.
+      </p>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Recent Keychains</h2>
+    <div id="history"></div>
+
+    <button id="refresh" class="secondary">
+      Refresh History
+    </button>
+  </section>
+
+  <button id="logout" class="secondary">
+    Sign Out
+  </button>
+
+</div>
+
+<p id="status" role="status"></p>
+
+</main>
+
+<script>
+const db = window.supabase.createClient(
+  "https://xtcovwsulrvljjzozutb.supabase.co",
+  "sb_publishable_oKcEHEAiNiDbyhj1LK_T-Q_cr__pG6q"
+);
+
+const ADMIN_ID =
+  "ca64c707-c2b9-4b8b-9227-3a11d3240be4";
+
+const BASE_URL =
+  "https://crosstapfaith.github.io/crosstap/";
+
+const el = id => document.getElementById(id);
+
+function status(message) {
+  el("status").textContent = message;
+}
+
+function makeLink(code) {
+  return BASE_URL + "?code=" +
+    encodeURIComponent(code);
+}
+
+async function copyLink(link) {
+  try {
+    await navigator.clipboard.writeText(link);
+    status("Link copied successfully!");
+  } catch {
+    status("Unable to copy. Select and copy the link manually.");
+  }
+}
+
+async function updateDashboard(session) {
+  const authorized =
+    session?.user?.id === ADMIN_ID;
+
+  el("loginPanel").hidden = authorized;
+  el("dashboard").hidden = !authorized;
+
+  if (authorized) {
+    await loadHistory();
+  } else {
+    el("history").replaceChildren();
+    el("counter").textContent = "—";
+    el("newLink").value = "";
+    el("result").hidden = true;
+  }
+}
+
+el("loginForm").onsubmit = async event => {
+  event.preventDefault();
+  el("loginButton").disabled = true;
+
+  try {
+    status("Signing in...");
+
+    const { data, error } =
+      await db.auth.signInWithPassword({
+        email: el("email").value.trim(),
+        password: el("password").value
+      });
+
+    if (error) throw error;
+
+    el("password").value = "";
+
+    if (data.user.id !== ADMIN_ID) {
+      await db.auth.signOut();
+      status("Administrator access required.");
+      return;
+    }
+
+    status("");
+    await updateDashboard(data.session);
+
+  } catch (error) {
+    status(error.message);
+  } finally {
+    el("loginButton").disabled = false;
+  }
+};
+
+async function loadHistory() {
+  const { data, error, count } = await db
+    .from("keychains")
+    .select("id, code, created_at", {
+      count: "exact"
+    })
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  if (error) {
+    status(error.message);
+    return;
+  }
+
+  el("counter").textContent = count ?? "—";
+  el("history").replaceChildren();
+
+  for (const row of data) {
+    const item = document.createElement("div");
+    item.className = "history-item";
+
+    const title = document.createElement("strong");
+    title.textContent = "Keychain #" + row.id;
+
+    const code = document.createElement("p");
+    code.textContent = row.code;
+
+    const date = document.createElement("small");
+    date.textContent =
+      new Date(row.created_at).toLocaleString();
+
+    const button = document.createElement("button");
+    button.className = "secondary";
+    button.textContent = "Copy Link";
+    button.onclick = () => copyLink(makeLink(row.code));
+
+    item.append(title, code, date, button);
+    el("history").append(item);
+  }
+}
+
+el("generate").onclick = async () => {
+  el("generate").disabled = true;
+
+  try {
+    status("Generating keychain...");
+
+    const { data, error } = await db
+      .from("keychains")
+      .insert({})
+      .select("id, code, created_at")
+      .single();
+
+    if (error) throw error;
+
+    el("newLink").value = makeLink(data.code);
+    el("result").hidden = false;
+
+    status("Keychain created successfully!");
+    await loadHistory();
+
+  } catch (error) {
+    status(error.message);
+  } finally {
+    el("generate").disabled = false;
+  }
+};
+
+el("copy").onclick = () =>
+  copyLink(el("newLink").value);
+
+el("refresh").onclick = loadHistory;
+
+el("logout").onclick = async () => {
+  const { error } = await db.auth.signOut();
+
+  if (error) {
+    status(error.message);
+    return;
+  }
+
+  await updateDashboard(null);
+  status("Signed out.");
+};
+
+db.auth.onAuthStateChange((event, session) => {
+  if (event === "SIGNED_OUT") {
+    updateDashboard(null);
+  }
+});
+
+async function initialize() {
+  const { data, error } = await db.auth.getSession();
+
+  if (error) {
+    status(error.message);
+    return;
+  }
+
+  await updateDashboard(data.session);
+}
+
+initialize();
+</script>
+
+</body>
+</html>
